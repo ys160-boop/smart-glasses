@@ -66,6 +66,7 @@
 #define PCM1808_ERR_SAI_INIT    1   /**< SAI peripheral init failed   */
 #define PCM1808_ERR_DMA_START   2   /**< DMA start failed             */
 #define PCM1808_ERR_CLOCK       3   /**< PLL2/clock configuration err */
+#define PCM1808_ERR_UART        4   /**< UART transmit failed/timed out */
 
 /* ---------------- Data structures ---------------- */
 
@@ -144,15 +145,16 @@ void PCM1808_Stop(PCM1808_Handle_t *hdev);
  *
  * @param  hdev  Driver handle
  * @param  buf   Pointer to DMA buffer base (sai_buffer[0])
+ * @retval PCM1808_OK if the whole packet was sent, PCM1808_ERR_UART if not
  */
-void PCM1808_ProcessHalf(PCM1808_Handle_t *hdev, const int32_t *buf);
+uint8_t PCM1808_ProcessHalf(PCM1808_Handle_t *hdev, const int32_t *buf);
 
 /**
  * @brief  Process the second half of the DMA buffer
  * @param  hdev  Driver handle
  * @param  buf   Pointer to second half (sai_buffer[PCM1808_HALF_WORDS])
  */
-void PCM1808_ProcessFull(PCM1808_Handle_t *hdev, const int32_t *buf);
+uint8_t PCM1808_ProcessFull(PCM1808_Handle_t *hdev, const int32_t *buf);
 
 /**
  * @brief  Get pointer to the DMA buffer (for external access)

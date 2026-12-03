@@ -63,6 +63,7 @@
 #define BNO055_ERR_I2C          1   /**< I2C communication failure   */
 #define BNO055_ERR_CHIP_ID      2   /**< Unexpected chip ID          */
 #define BNO055_ERR_RESET        3   /**< Post-reset verification fail*/
+#define BNO055_ERR_CONFIG       4   /**< Config write / mode readback failed */
 
 /* ---------------- Data structures ---------------- */
 

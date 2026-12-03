@@ -98,8 +98,13 @@ static EventGroupHandle_t state_events;
 static volatile uint32_t audio_sent;      /* halves sent to the PC        */
 static volatile uint32_t audio_gated;     /* halves skipped while moving  */
 static volatile uint32_t audio_dropped;   /* halves overwritten (overrun) */
+static volatile uint32_t audio_tx_err;    /* halves whose UART send failed */
 
 static uint32_t boot_tick;
+
+/* Shared I2C1 bus lock, handed to the MAX32664 driver */
+static void i2c_bus_lock(void)   { xSemaphoreTake(i2c_lock, portMAX_DELAY); }
+static void i2c_bus_unlock(void) { xSemaphoreGive(i2c_lock); }
 
 /* ================================================================== */
 /*  ISR -> AudioTask                                                   */
@@ -159,19 +164,25 @@ static void AudioTask(void *arg)
             }
 
             Log_Lock();                          /* whole packet, no interleaving */
-            if (half == 0U) {
-                PCM1808_ProcessHalf(&pcg, &buf[0]);
-            } else {
-                PCM1808_ProcessFull(&pcg, &buf[PCM1808_HALF_WORDS]);
-            }
+            uint8_t ret = (half == 0U)
+                        ? PCM1808_ProcessHalf(&pcg, &buf[0])
+                        : PCM1808_ProcessFull(&pcg, &buf[PCM1808_HALF_WORDS]);
             Log_Unlock();
-            audio_sent++;
+
+            /* "sent" means the whole packet left the UART, not just tried */
+            if (ret == PCM1808_OK) {
+                audio_sent++;
+            } else {
+                audio_tx_err++;
+            }
         }
     }
 }
 
 /** PpgTask: heart rate / SpO2 every 500 ms. The read takes ~100 ms of
- *  command waits, which now sleep (rtos_delay.c) instead of spinning. */
+ *  command waits, which now sleep (rtos_delay.c) instead of spinning.
+ *  The driver takes i2c_lock only around each I2C transfer (a few ms) and
+ *  releases it during the waits, so ImuTask keeps its 200 ms period. */
 static void PpgTask(void *arg)
 {
     (void)arg;
@@ -181,9 +192,7 @@ static void PpgTask(void *arg)
     {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(PPG_PERIOD_MS));
 
-        xSemaphoreTake(i2c_lock, portMAX_DELAY);
-        uint8_t ret = MAX32664_ReadSample(&ppg);
-        xSemaphoreGive(i2c_lock);
+        uint8_t ret = MAX32664_ReadSample(&ppg);   /* locks per transfer */
 
         if (ret == MAX32664_OK) {
             const MAX32664_Data_t *d = MAX32664_GetLatest(&ppg);
@@ -269,11 +278,12 @@ static void HealthTask(void *arg)
                    pcg_ok ? "OK" : "FAIL",
                    (xEventGroupGetBits(state_events) & EVT_WEARER_STILL) ? 1 : 0);
 
-        Log_Printf("# AUDIO: blocks=%lu sent=%lu gated=%lu dropped=%lu\r\n",
+        Log_Printf("# AUDIO: blocks=%lu sent=%lu gated=%lu dropped=%lu tx_err=%lu\r\n",
                    (unsigned long)pcg.block_seq,
                    (unsigned long)audio_sent,
                    (unsigned long)audio_gated,
-                   (unsigned long)audio_dropped);
+                   (unsigned long)audio_dropped,
+                   (unsigned long)audio_tx_err);
 
         Log_Printf("# STACK free (words): audio=%lu ppg=%lu imu=%lu health=%lu heap=%lu\r\n",
                    (unsigned long)uxTaskGetStackHighWaterMark(audio_task),
@@ -343,6 +353,7 @@ int main(void)
     i2c_lock     = xSemaphoreCreateMutex();
     state_events = xEventGroupCreate();
     configASSERT(i2c_lock != NULL && state_events != NULL);
+    MAX32664_SetBusLock(&ppg, i2c_bus_lock, i2c_bus_unlock);
 
     /* No IMU means no motion information: let audio stream ungated. */
     if (!imu_ok) {

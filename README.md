@@ -72,7 +72,9 @@ smart-glasses-firmware/
 
 ## How It Runs
 
-Only `firmware/src/main.c` is the entry point. Boot sequence:
+Only `firmware/src/main.c` is the entry point. The sequence below is the
+original bare-metal **superloop** version (branch `main`). The FreeRTOS boot
+sequence on branch `freertos` is in the next section.
 
 ```
 Reset_Handler (startup .s)
@@ -110,6 +112,21 @@ FreeRTOS the audio task preempts it.
 | `ImuTask` | 2 | every 200 ms | BNO055 Euler angles + still/moving from accel change |
 | `HealthTask` | 1 | every 5 s | Status, audio counters, stack high-water marks, free heap |
 
+### Boot sequence (FreeRTOS)
+
+```
+main()
+  → MPU_Config()                 # D2 SRAM non-cacheable for the DMA buffer
+  → HAL_Init()                   # HAL tick on TIM6 (SysTick belongs to FreeRTOS)
+  → SystemClock_Config() + PeriphCommonClock_Config()   # HSI 64 MHz, PLL2 for SAI
+  → MX_GPIO / DMA / UART / I2C init
+  → MAX32664_Init(), BNO055_Init()   # single-threaded, before any RTOS object
+  → Log_CreateLock(), i2c_lock, state_events
+  → xTaskCreate(Audio, Ppg, Imu, Health)   # PPG/IMU only if that sensor is OK
+  → PCM1808_Init() + Start()     # audio DMA last: AudioTask must exist first
+  → vTaskStartScheduler()
+```
+
 ### Design notes
 
 - **ISR stays tiny:** the SAI DMA callbacks timestamp the half, increment
@@ -122,7 +139,12 @@ FreeRTOS the audio task preempts it.
   call FreeRTOS FromISR APIs.
 - **Shared buses:** USART3 is guarded by a mutex (`Log_Lock`), so a text line
   can't land inside a binary audio packet. I2C1 (PPG + IMU) has its own mutex.
-  FreeRTOS mutexes use priority inheritance.
+  FreeRTOS mutexes use priority inheritance. The MAX32664 driver takes the
+  I2C mutex only around each transfer and releases it during its 10-20 ms
+  command waits, so a ~100 ms PPG read does not delay the 200 ms IMU read.
+- **Counters mean what they say:** `sent` counts only halves whose header and
+  data both left the UART; failed sends go to `tx_err`. BNO055 init checks
+  every configuration write and reads back NDOF mode before reporting OK.
 - **HAL_Delay yields:** `app/rtos_delay.c` overrides the weak `HAL_Delay()` to
   call `vTaskDelay()` once the scheduler runs, so the PPG command waits sleep
   instead of spinning.
@@ -148,7 +170,9 @@ Python tools are unchanged: the UART protocol is the same.
 
 `sim/` runs the superloop and the RTOS task structure on a PC with the FreeRTOS
 POSIX port, using the firmware's timings. Superloop: ~19% of audio halves
-overwritten; FreeRTOS: 0. See [`sim/README.md`](sim/README.md).
+overwritten; FreeRTOS: 0. See [`sim/README.md`](sim/README.md). This is a
+scheduling model on a PC, not a board measurement: re-check `dropped` and
+`tx_err` in the `# AUDIO` status line on hardware.
 
 ## Building (STM32CubeIDE)
 

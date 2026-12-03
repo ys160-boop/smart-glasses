@@ -41,9 +41,12 @@
 static HAL_StatusTypeDef i2c_write(MAX32664_Handle_t *hdev,
                                    uint8_t *data, uint8_t len)
 {
-    HAL_Delay(I2C_CMD_GAP_MS);
-    return HAL_I2C_Master_Transmit(hdev->hi2c, MAX32664_I2C_ADDR,
-                                   data, len, I2C_TIMEOUT_MS);
+    HAL_Delay(I2C_CMD_GAP_MS);          /* bus is free during the wait */
+    if (hdev->bus_lock) hdev->bus_lock();
+    HAL_StatusTypeDef ret = HAL_I2C_Master_Transmit(hdev->hi2c, MAX32664_I2C_ADDR,
+                                                    data, len, I2C_TIMEOUT_MS);
+    if (hdev->bus_unlock) hdev->bus_unlock();
+    return ret;
 }
 
 /**
@@ -52,9 +55,12 @@ static HAL_StatusTypeDef i2c_write(MAX32664_Handle_t *hdev,
 static HAL_StatusTypeDef i2c_read(MAX32664_Handle_t *hdev,
                                   uint8_t *data, uint8_t len)
 {
-    HAL_Delay(I2C_CMD_GAP_MS);
-    return HAL_I2C_Master_Receive(hdev->hi2c, MAX32664_I2C_ADDR,
-                                  data, len, I2C_TIMEOUT_MS);
+    HAL_Delay(I2C_CMD_GAP_MS);          /* bus is free during the wait */
+    if (hdev->bus_lock) hdev->bus_lock();
+    HAL_StatusTypeDef ret = HAL_I2C_Master_Receive(hdev->hi2c, MAX32664_I2C_ADDR,
+                                                   data, len, I2C_TIMEOUT_MS);
+    if (hdev->bus_unlock) hdev->bus_unlock();
+    return ret;
 }
 
 /**
@@ -108,6 +114,8 @@ uint8_t MAX32664_Init(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
     /* Store I2C handle */
     hdev->hi2c        = hi2c;
     hdev->initialized = 0;
+    hdev->bus_lock    = NULL;           /* single-threaded during init */
+    hdev->bus_unlock  = NULL;
     hdev->last_error  = 0;
     memset(&hdev->latest, 0, sizeof(MAX32664_Data_t));
 
@@ -211,4 +219,11 @@ uint8_t MAX32664_ReadSample(MAX32664_Handle_t *hdev)
 const MAX32664_Data_t *MAX32664_GetLatest(const MAX32664_Handle_t *hdev)
 {
     return &hdev->latest;
+}
+
+void MAX32664_SetBusLock(MAX32664_Handle_t *hdev,
+                         void (*lock)(void), void (*unlock)(void))
+{
+    hdev->bus_lock   = lock;
+    hdev->bus_unlock = unlock;
 }

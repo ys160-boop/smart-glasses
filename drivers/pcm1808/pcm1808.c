@@ -179,9 +179,9 @@ void HAL_SAI_ErrorCallback(SAI_HandleTypeDef *hsai)
  * Protocol: [0xAA][0x55][len_lo][len_hi][int32 x N]
  * Stereo buffer layout: [L0][R0][L1][R1]...[Ln][Rn]
  */
-static void send_packet(PCM1808_Handle_t *hdev,
-                        const int32_t *stereo_buf,
-                        uint16_t num_frames)
+static uint8_t send_packet(PCM1808_Handle_t *hdev,
+                           const int32_t *stereo_buf,
+                           uint16_t num_frames)
 {
     /* Extract left channel (even indices) */
     for (uint16_t i = 0; i < num_frames; i++) {
@@ -196,12 +196,16 @@ static void send_packet(PCM1808_Handle_t *hdev,
             (uint8_t)(num_frames & 0xFF),
             (uint8_t)((num_frames >> 8) & 0xFF)
         };
-        HAL_UART_Transmit(hdev->huart, hdr, 4, 100);
+        if (HAL_UART_Transmit(hdev->huart, hdr, 4, 100) != HAL_OK) {
+            return PCM1808_ERR_UART;
+        }
 
-        /* Data */
-        HAL_UART_Transmit(hdev->huart,
-                          (const uint8_t *)left_channel,
-                          (uint16_t)(num_frames * 4U), 500);
+        /* Data: only counts as sent if the whole packet went out */
+        if (HAL_UART_Transmit(hdev->huart,
+                              (const uint8_t *)left_channel,
+                              (uint16_t)(num_frames * 4U), 500) != HAL_OK) {
+            return PCM1808_ERR_UART;
+        }
     }
 
     /* Toggle LED as activity indicator */
@@ -211,6 +215,7 @@ static void send_packet(PCM1808_Handle_t *hdev,
     if (hdev->callback != NULL) {
         hdev->callback(left_channel, num_frames);
     }
+    return PCM1808_OK;
 }
 
 /* ================================================================== */
@@ -296,12 +301,12 @@ void PCM1808_Stop(PCM1808_Handle_t *hdev)
     hdev->running = 0;
 }
 
-void PCM1808_ProcessHalf(PCM1808_Handle_t *hdev, const int32_t *buf)
+uint8_t PCM1808_ProcessHalf(PCM1808_Handle_t *hdev, const int32_t *buf)
 {
-    send_packet(hdev, buf, PCM1808_BUFFER_FRAMES);
+    return send_packet(hdev, buf, PCM1808_BUFFER_FRAMES);
 }
 
-void PCM1808_ProcessFull(PCM1808_Handle_t *hdev, const int32_t *buf)
+uint8_t PCM1808_ProcessFull(PCM1808_Handle_t *hdev, const int32_t *buf)
 {
-    send_packet(hdev, buf, PCM1808_BUFFER_FRAMES);
+    return send_packet(hdev, buf, PCM1808_BUFFER_FRAMES);
 }

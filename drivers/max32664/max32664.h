@@ -71,6 +71,8 @@ typedef struct {
     uint8_t           initialized;  /**< 1 after successful init         */
     uint8_t           last_error;   /**< Last command status byte        */
     MAX32664_Data_t   latest;       /**< Most recent reading             */
+    void (*bus_lock)(void);         /**< Optional: take shared I2C bus   */
+    void (*bus_unlock)(void);       /**< Optional: release shared I2C bus */
 } MAX32664_Handle_t;
 
 /* ---------------- Public API ---------------- */
@@ -99,6 +101,17 @@ uint8_t MAX32664_Init(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c);
  *         error code on communication failure
  */
 uint8_t MAX32664_ReadSample(MAX32664_Handle_t *hdev);
+
+/**
+ * @brief  Register lock functions for a shared I2C bus
+ *
+ * The hub needs ~10-20 ms waits between a command and its read. With
+ * these set, the driver holds the bus only during each transfer and
+ * releases it during the waits, so other devices on the bus (BNO055)
+ * are not blocked for the ~100 ms a full read takes.
+ */
+void MAX32664_SetBusLock(MAX32664_Handle_t *hdev,
+                         void (*lock)(void), void (*unlock)(void));
 
 /**
  * @brief  Get the most recent reading (non-blocking)

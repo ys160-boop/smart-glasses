@@ -98,11 +98,14 @@ uint8_t BNO055_Init(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
     }
 
     /* Step 3: Enter CONFIG mode */
-    reg_write(hdev, BNO055_REG_OPR_MODE, BNO055_MODE_CONFIG);
+    if (reg_write(hdev, BNO055_REG_OPR_MODE, BNO055_MODE_CONFIG) != HAL_OK)
+        return BNO055_ERR_CONFIG;
     HAL_Delay(25);
 
     /* Step 4: Soft reset */
-    reg_write(hdev, BNO055_REG_SYS_TRIGGER, 0x20);
+    /* Not checked: the chip resets as this write completes, so the ACK is
+     * not reliable. The chip-ID read below is what verifies the reset. */
+    (void)reg_write(hdev, BNO055_REG_SYS_TRIGGER, 0x20);
     HAL_Delay(700);
 
     /* Step 5: Re-verify chip ID after reset */
@@ -118,19 +121,29 @@ uint8_t BNO055_Init(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
     }
 
     /* Step 6: Normal power mode */
-    reg_write(hdev, BNO055_REG_PWR_MODE, 0x00);
+    if (reg_write(hdev, BNO055_REG_PWR_MODE, 0x00) != HAL_OK)
+        return BNO055_ERR_CONFIG;
     HAL_Delay(10);
 
     /* Step 7: Select page 0 */
-    reg_write(hdev, BNO055_REG_PAGE_ID, 0x00);
+    if (reg_write(hdev, BNO055_REG_PAGE_ID, 0x00) != HAL_OK)
+        return BNO055_ERR_CONFIG;
 
     /* Step 8: Set units — degrees for Euler, m/s^2 for accel */
-    reg_write(hdev, BNO055_REG_UNIT_SEL, 0x00);
+    if (reg_write(hdev, BNO055_REG_UNIT_SEL, 0x00) != HAL_OK)
+        return BNO055_ERR_CONFIG;
     HAL_Delay(10);
 
     /* Step 9: Enter NDOF (9-axis fusion) mode */
-    reg_write(hdev, BNO055_REG_OPR_MODE, BNO055_MODE_NDOF);
+    if (reg_write(hdev, BNO055_REG_OPR_MODE, BNO055_MODE_NDOF) != HAL_OK)
+        return BNO055_ERR_CONFIG;
     HAL_Delay(20);
+
+    /* Read back: the chip must really be in NDOF before we report OK */
+    uint8_t mode = 0;
+    if (reg_read(hdev, BNO055_REG_OPR_MODE, &mode, 1) != HAL_OK ||
+        (mode & 0x0F) != BNO055_MODE_NDOF)
+        return BNO055_ERR_CONFIG;
 
     hdev->initialized = 1;
     return BNO055_OK;
