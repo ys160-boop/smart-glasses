@@ -15,6 +15,7 @@ sim: $(SRCS) FreeRTOSConfig.h
 
 run: sim
 	./sim superloop 10
+	./sim rtos-biglock 10
 	./sim rtos 10
 
 clean:
