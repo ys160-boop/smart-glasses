@@ -274,12 +274,14 @@ uint8_t PCM1808_Start(PCM1808_Handle_t *hdev)
 
     /*
      * Start circular DMA reception.
-     * Length parameter = total number of int32 words in the FULL buffer.
-     * DMA will generate HalfCplt at midpoint, CpltCplt at end, then wrap.
+     * Size = number of SAI data items (one 32-bit word each for 24-bit
+     * data), i.e. exactly the words in the full buffer. HAL passes it
+     * straight to the DMA counter, so a larger value would write past
+     * sai_buffer. HalfCplt fires at word 800, Cplt at 1600, then wrap.
      */
     if (HAL_SAI_Receive_DMA(&hdev->hsai,
                              (uint8_t *)sai_buffer,
-                             PCM1808_BUFFER_WORDS * 2U) != HAL_OK)
+                             PCM1808_BUFFER_WORDS) != HAL_OK)
     {
         return PCM1808_ERR_DMA_START;
     }
