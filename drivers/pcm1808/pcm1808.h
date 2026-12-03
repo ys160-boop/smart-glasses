@@ -89,8 +89,8 @@ typedef struct {
     DMA_HandleTypeDef   hdma;       /**< DMA handle for SAI RX         */
     UART_HandleTypeDef *huart;      /**< UART for binary data output   */
     PCM1808_DataCallback_t callback; /**< Optional user callback        */
-    volatile uint8_t    half_cplt;  /**< Half-buffer complete flag      */
-    volatile uint8_t    full_cplt;  /**< Full-buffer complete flag      */
+    volatile uint32_t   block_seq;  /**< Completed halves since Start (ISR increments) */
+    volatile uint32_t   block_tick[2]; /**< Tick when each half completed (timestamp) */
     uint8_t             running;    /**< 1 if DMA is active             */
 } PCM1808_Handle_t;
 
@@ -117,9 +117,12 @@ uint8_t PCM1808_Init(PCM1808_Handle_t *hdev,
 /**
  * @brief  Start DMA reception (circular mode)
  *
- * After this call, half_cplt and full_cplt flags will be
- * set by the DMA callbacks. Poll these in the main loop
- * and call PCM1808_ProcessHalf() / PCM1808_ProcessFull().
+ * After this call, every completed half-buffer increments
+ * hdev->block_seq and calls PCM1808_BlockReadyFromISR().
+ * Completed block k lives in half (k % 2): even = first half,
+ * odd = second half. The consumer keeps its own count of
+ * processed blocks; if it falls more than one block behind,
+ * the older half has already been overwritten (overrun).
  *
  * @param  hdev  Initialized driver handle
  * @retval PCM1808_OK on success
@@ -158,5 +161,14 @@ void PCM1808_ProcessFull(PCM1808_Handle_t *hdev, const int32_t *buf);
  * Use this to pass to HAL_SAI_Receive_DMA() if needed.
  */
 int32_t *PCM1808_GetBuffer(void);
+
+/**
+ * @brief  Hook called from the DMA interrupt after each completed half.
+ *
+ * Weak default does nothing. The application overrides it to wake
+ * the audio task (e.g. vTaskNotifyGiveFromISR). Runs in ISR context:
+ * keep it short and use only FromISR RTOS calls.
+ */
+void PCM1808_BlockReadyFromISR(PCM1808_Handle_t *hdev);
 
 #endif /* PCM1808_H */

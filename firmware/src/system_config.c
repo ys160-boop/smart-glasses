@@ -133,8 +133,9 @@ void MX_DMA_Init(void)
 {
     __HAL_RCC_DMA1_CLK_ENABLE();
 
-    /* SAI1_A RX uses DMA1_Stream2 */
-    HAL_NVIC_SetPriority(DMA1_Stream2_IRQn, 0, 0);
+    /* SAI1_A RX uses DMA1_Stream2. Priority 5: allowed to call
+     * FreeRTOS FromISR APIs (see FreeRTOSConfig.h). */
+    HAL_NVIC_SetPriority(DMA1_Stream2_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(DMA1_Stream2_IRQn);
 }
 

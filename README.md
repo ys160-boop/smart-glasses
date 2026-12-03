@@ -88,6 +88,62 @@ Reset_Handler (startup .s)
       → while(1) { poll sensors, process DMA buffers }
 ```
 
+## FreeRTOS version (branch `freertos`)
+
+> The first FreeRTOS build of this firmware lived on another machine and was lost.
+> This branch rebuilds it (December 2026) from the same design. It compiles and
+> links with arm-none-eabi-gcc 13.2, the STM32H7 HAL and the FreeRTOS kernel;
+> re-verify on the board before relying on it.
+
+**Why an RTOS:** the heart sound arrives continuously at 8 kHz, far faster than
+the PPG (every 500 ms) and IMU (every 200 ms). Each DMA half-buffer (400 frames)
+must be handled within 50 ms, but one MAX32664 read spends ~100 ms in command
+waits. In the superloop that read could hold the audio past its deadline; with
+FreeRTOS the audio task preempts it.
+
+### Tasks (priority by deadline)
+
+| Task | Prio | Trigger | Job |
+|------|------|---------|-----|
+| `AudioTask` | 4 | DMA half/full ISR -> task notification | Send the completed half; count overruns; skip while wearer is moving |
+| `PpgTask` | 3 | every 500 ms | MAX32664 heart rate / SpO2 |
+| `ImuTask` | 2 | every 200 ms | BNO055 Euler angles + still/moving from accel change |
+| `HealthTask` | 1 | every 5 s | Status, audio counters, stack high-water marks, free heap |
+
+### Design notes
+
+- **ISR stays tiny:** the SAI DMA callbacks timestamp the half, increment
+  `block_seq`, and call `vTaskNotifyGiveFromISR()`. Nothing else.
+- **Overrun detection:** with two halves, if `AudioTask` falls more than one
+  block behind `block_seq`, the older half was already overwritten. It is counted
+  in `dropped` (printed every 5 s) instead of being silently sent.
+- **Interrupt priority:** DMA1_Stream2 is at NVIC priority 5 =
+  `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY`, the most urgent level allowed to
+  call FreeRTOS FromISR APIs.
+- **Shared buses:** USART3 is guarded by a mutex (`Log_Lock`), so a text line
+  can't land inside a binary audio packet. I2C1 (PPG + IMU) has its own mutex.
+  FreeRTOS mutexes use priority inheritance.
+- **HAL_Delay yields:** `app/rtos_delay.c` overrides the weak `HAL_Delay()` to
+  call `vTaskDelay()` once the scheduler runs, so the PPG command waits sleep
+  instead of spinning.
+- **Motion gating:** `ImuTask` sets `EVT_WEARER_STILL` when the summed accel
+  change stays under the threshold for 1 s; `AudioTask` only streams while it
+  is set (motion artifacts swamp the 20-500 Hz heart sound).
+- **Init order:** sensors are initialized before any RTOS object is created.
+  On Cortex-M, a FreeRTOS critical section before the scheduler starts leaves
+  kernel-level interrupts (including the TIM6 HAL tick) masked until
+  `vTaskStartScheduler()`, so a `HAL_Delay()` after that point would hang.
+
+### CubeMX setup
+
+1. `Middleware > FREERTOS`: enable, interface CMSIS_V2, heap_4, 32 KB heap.
+2. `SYS > Timebase Source`: **TIM6** (SysTick is used by FreeRTOS).
+3. `NVIC`: DMA1 Stream2 preemption priority **5**.
+4. Use `firmware/inc/FreeRTOSConfig.h` and `firmware/src/stm32h7xx_hal_timebase_tim.c`
+   from this branch, and add `app/rtos_delay.c` to the build.
+
+Python tools are unchanged: the UART protocol is the same.
+
 ## Building (STM32CubeIDE)
 
 1. Open `test_1.ioc` in CubeIDE — this gives you the HAL/CMSIS libraries

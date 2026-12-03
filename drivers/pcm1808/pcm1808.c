@@ -91,8 +91,11 @@ void HAL_SAI_MspInit(SAI_HandleTypeDef *hsai)
 
             __HAL_LINKDMA(hsai, hdmarx, g_hdev->hdma);
 
-            /* NVIC for DMA1_Stream2 */
-            HAL_NVIC_SetPriority(DMA1_Stream2_IRQn, 0, 0);
+            /* NVIC for DMA1_Stream2.
+             * Priority 5 = configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY:
+             * the ISR calls a FreeRTOS FromISR API, so it must not be
+             * more urgent (numerically lower) than that limit. */
+            HAL_NVIC_SetPriority(DMA1_Stream2_IRQn, 5, 0);
             HAL_NVIC_EnableIRQ(DMA1_Stream2_IRQn);
         }
     }
@@ -132,17 +135,31 @@ void DMA1_Stream2_IRQHandler(void)
 /*  SAI DMA callbacks                                                  */
 /* ================================================================== */
 
+__attribute__((weak)) void PCM1808_BlockReadyFromISR(PCM1808_Handle_t *hdev)
+{
+    (void)hdev;
+}
+
+/* Both callbacks do the same minimal work: timestamp the half that
+ * just completed, bump the sequence counter, wake the consumer. */
+static void block_complete(uint32_t half)
+{
+    g_hdev->block_tick[half] = HAL_GetTick();
+    g_hdev->block_seq++;
+    PCM1808_BlockReadyFromISR(g_hdev);
+}
+
 void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai)
 {
     if (hsai->Instance == SAI1_Block_A && g_hdev != NULL) {
-        g_hdev->half_cplt = 1;
+        block_complete(0);
     }
 }
 
 void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai)
 {
     if (hsai->Instance == SAI1_Block_A && g_hdev != NULL) {
-        g_hdev->full_cplt = 1;
+        block_complete(1);
     }
 }
 
@@ -212,8 +229,7 @@ uint8_t PCM1808_Init(PCM1808_Handle_t *hdev,
     /* Store references */
     hdev->huart     = huart;
     hdev->callback  = callback;
-    hdev->half_cplt = 0;
-    hdev->full_cplt = 0;
+    hdev->block_seq = 0;
     hdev->running   = 0;
     g_hdev          = hdev;  /* For ISR access */
 
@@ -254,8 +270,7 @@ uint8_t PCM1808_Init(PCM1808_Handle_t *hdev,
 
 uint8_t PCM1808_Start(PCM1808_Handle_t *hdev)
 {
-    hdev->half_cplt = 0;
-    hdev->full_cplt = 0;
+    hdev->block_seq = 0;
 
     /*
      * Start circular DMA reception.

@@ -30,4 +30,20 @@ void Log_Print(const char *str);
  */
 void Log_Printf(const char *fmt, ...);
 
+/**
+ * @brief  Create the UART mutex. Call after the sensors are initialized
+ *         and before the scheduler starts (see main.c for why).
+ */
+void Log_CreateLock(void);
+
+/**
+ * @brief  Take / release exclusive use of the UART.
+ *
+ * Used by the audio task around a whole binary packet. No-ops
+ * before the scheduler starts (boot messages are single-threaded).
+ * Do not call Log_Print / Log_Printf while holding the lock.
+ */
+void Log_Lock(void);
+void Log_Unlock(void);
+
 #endif /* UART_LOG_H */
