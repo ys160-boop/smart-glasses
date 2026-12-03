@@ -144,6 +144,12 @@ FreeRTOS the audio task preempts it.
 
 Python tools are unchanged: the UART protocol is the same.
 
+### Scheduling simulation
+
+`sim/` runs the superloop and the RTOS task structure on a PC with the FreeRTOS
+POSIX port, using the firmware's timings. Superloop: ~19% of audio halves
+overwritten; FreeRTOS: 0. See [`sim/README.md`](sim/README.md).
+
 ## Building (STM32CubeIDE)
 
 1. Open `test_1.ioc` in CubeIDE — this gives you the HAL/CMSIS libraries
