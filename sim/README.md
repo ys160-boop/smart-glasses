@@ -44,5 +44,18 @@ Result (60 s run each):
   ~140 ms. Locking per transfer brings that to ~19 ms, which is the IMU
   waiting behind one 17 ms audio send (the audio task outranks it by design).
 
+### Timeline plot
+
+![Superloop vs FreeRTOS timeline](timeline.png)
+
+```bash
+for m in superloop rtos-biglock rtos; do SIM_TRACE=$m.csv ./sim $m 3; done
+python3 plot_trace.py superloop.csv rtos-biglock.csv rtos.csv -o timeline.png   # needs matplotlib
+```
+
+`SIM_TRACE` makes the sim log every job interval and DMA event as CSV;
+`plot_trace.py` draws them like a logic analyzer (400 to 1500 ms window by
+default). Red X = a half that was overwritten before it was sent.
+
 This validates the scheduling design only; it does not replace a run on the
 STM32H755 board.

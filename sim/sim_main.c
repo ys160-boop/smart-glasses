@@ -32,6 +32,8 @@
  * has been overwritten -> dropped.
  *
  * Usage: ./sim superloop | rtos | rtos-biglock   [seconds, default 10]
+ * Set SIM_TRACE=file.csv to log every job interval and DMA event
+ * (plot with plot_trace.py).
  */
 
 #include "FreeRTOS.h"
@@ -59,6 +61,13 @@ static SemaphoreHandle_t i2c_lock;
 static int rtos_mode, big_lock;
 static uint32_t run_seconds = 10;
 
+/* Optional event trace: kind,t_start_ms,t_end_ms,label */
+static FILE *trace;
+static void trace_ev(const char *kind, TickType_t t0, TickType_t t1, unsigned v)
+{
+    if (trace) fprintf(trace, "%s,%u,%u,%u\n", kind, (unsigned)t0, (unsigned)t1, v);
+}
+
 /* Keep the CPU busy for ms milliseconds (models polling I/O or a busy wait) */
 static void busy_ms(uint32_t ms)
 {
@@ -72,13 +81,16 @@ static void consume(uint32_t *done)
 {
     uint32_t seq = block_seq;
     if (seq - *done > 1U) {
+        for (uint32_t b = *done; b < seq - 1U; b++) trace_ev("drop", xTaskGetTickCount(), xTaskGetTickCount(), b);
         dropped += seq - *done - 1U;
         *done = seq - 1U;
     }
     while (*done != seq) {
         TickType_t ready = block_tick[*done & 1U];
+        TickType_t t0 = xTaskGetTickCount();
         (*done)++;
         busy_ms(AUDIO_SEND_MS);      /* blocking UART send of one half */
+        trace_ev("audio", t0, xTaskGetTickCount(), *done - 1U);
         sent++;
         uint32_t lat = xTaskGetTickCount() - ready;
         if (lat > audio_lat_max) audio_lat_max = lat;
@@ -93,6 +105,7 @@ static void DmaModel(void *arg)
     for (;;) {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(HALF_PERIOD_MS));
         block_tick[block_seq & 1U] = xTaskGetTickCount();
+        trace_ev("dma", block_tick[block_seq & 1U], block_tick[block_seq & 1U], block_seq);
         block_seq++;                              /* HAL_SAI_Rx(Half)CpltCallback */
         if (rtos_mode && audio_task) {
             xTaskNotifyGive(audio_task);          /* vTaskNotifyGiveFromISR on target */
@@ -110,7 +123,9 @@ static void SuperLoop(void *arg)
         TickType_t now = xTaskGetTickCount();
         if (block_seq != done) consume(&done);
         if (now - last_ppg >= pdMS_TO_TICKS(PPG_PERIOD_MS)) {
+            TickType_t p0 = xTaskGetTickCount();
             last_ppg = now; busy_ms(PPG_READ_MS); ppg_reads++;   /* HAL_Delay busy-waits */
+            trace_ev("ppg", p0, xTaskGetTickCount(), 1);
         }
         if (now - last_imu >= pdMS_TO_TICKS(IMU_PERIOD_MS)) {
             uint32_t late = (now - last_imu) - IMU_PERIOD_MS;
@@ -118,7 +133,9 @@ static void SuperLoop(void *arg)
                 imu_late_sum += late;
                 if (late > imu_late_max) imu_late_max = late;
             }
+            TickType_t i0 = xTaskGetTickCount();
             last_imu = now; busy_ms(IMU_READ_MS); imu_reads++;
+            trace_ev("imu", i0, xTaskGetTickCount(), late);
         }
         busy_ms(1);                                              /* HAL_Delay(1) */
     }
@@ -143,15 +160,19 @@ static void PpgTask(void *arg)
         vTaskDelayUntil(&last, pdMS_TO_TICKS(PPG_PERIOD_MS));
         /* MAX32664 read: write, wait, read, twice. 4 x 20 ms gaps + 2 x 10 ms
          * processing waits, all sleeping. Each transfer is ~1 ms on I2C. */
+        TickType_t p0 = xTaskGetTickCount();
         if (big_lock) xSemaphoreTake(i2c_lock, portMAX_DELAY);   /* old: whole read */
         for (int i = 0; i < 4; i++) {
             vTaskDelay(pdMS_TO_TICKS(20));                          /* I2C_CMD_GAP_MS */
             if (!big_lock) xSemaphoreTake(i2c_lock, portMAX_DELAY);  /* new: per transfer */
+            TickType_t x0 = xTaskGetTickCount();
             busy_ms(I2C_XFER_MS);
+            trace_ev("i2c", x0, xTaskGetTickCount(), 0);
             if (!big_lock) xSemaphoreGive(i2c_lock);
             if (i == 0 || i == 2) vTaskDelay(pdMS_TO_TICKS(10));    /* hub processing */
         }
         if (big_lock) xSemaphoreGive(i2c_lock);
+        trace_ev("ppg", p0, xTaskGetTickCount(), 0);
         ppg_reads++;
     }
 }
@@ -164,7 +185,9 @@ static void ImuTask(void *arg)
         vTaskDelayUntil(&last, pdMS_TO_TICKS(IMU_PERIOD_MS));
         xSemaphoreTake(i2c_lock, portMAX_DELAY);
         uint32_t late = xTaskGetTickCount() - last;   /* last = scheduled start */
+        TickType_t i0 = xTaskGetTickCount();
         busy_ms(IMU_READ_MS);
+        trace_ev("imu", i0, xTaskGetTickCount(), late);
         xSemaphoreGive(i2c_lock);
         imu_late_sum += late;
         if (late > imu_late_max) imu_late_max = late;
@@ -177,6 +200,7 @@ static void Reporter(void *arg)
 {
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(run_seconds * 1000U));
+    if (trace) fflush(trace);
     uint32_t blocks = block_seq;
     printf("\nmode=%s  run=%us\n",
            !rtos_mode ? "superloop" : (big_lock ? "rtos-biglock" : "rtos"), (unsigned)run_seconds);
@@ -202,6 +226,8 @@ int main(int argc, char **argv)
     }
     rtos_mode = strcmp(argv[1], "superloop") != 0;
     big_lock  = strcmp(argv[1], "rtos-biglock") == 0;
+    const char *tp = getenv("SIM_TRACE");
+    if (tp) trace = fopen(tp, "w");
     if (argc > 2) run_seconds = (uint32_t)atoi(argv[2]);
 
     /* DMA hardware model above every software task */
