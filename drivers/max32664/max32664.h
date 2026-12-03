@@ -90,6 +90,15 @@ typedef struct {
 uint8_t MAX32664_Init(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c);
 
 /**
+ * @brief  Same as MAX32664_Init() but without the hardware reset
+ *
+ * For boards where RST is shared with another device (PC1 also resets
+ * the BNO055): the caller pulses the shared line once and waits for the
+ * hub's 2 s boot, then configures every device on it.
+ */
+uint8_t MAX32664_InitNoReset(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c);
+
+/**
  * @brief  Read one sample from the FIFO
  *
  * Checks how many samples are available, reads one, and

@@ -329,14 +329,19 @@ int main(void)
     Log_Print("#  MCU: STM32H755ZI (CM7 @ 64 MHz HSI)\r\n");
     Log_Print("# =============================================\r\n");
 
-    /* ---- Sensor init: single-threaded, before the scheduler ---- */
-    if (MAX32664_Init(&ppg, &hi2c1) == MAX32664_OK) {
+    /* ---- Sensor init: single-threaded, before the scheduler ----
+     * PC1 drives RST of BOTH the MAX32664 and the BNO055 (docs/wiring.md).
+     * Pulse it once, wait for the slower device (hub: 2 s, BNO055: 650 ms),
+     * then configure both. Calling each driver's own reset would let the
+     * BNO055 reset undo the MAX32664 configuration while ppg_ok stays 1. */
+    MAX32664_Reset(&ppg);                       /* shared PC1 pulse + 2 s */
+    if (MAX32664_InitNoReset(&ppg, &hi2c1) == MAX32664_OK) {
         ppg_ok = 1;
     } else {
         Log_Printf("# [PPG] MAX32664 FAILED (err=0x%02X)\r\n", ppg.last_error);
     }
 
-    uint8_t imu_ret = BNO055_Init(&imu, &hi2c1);
+    uint8_t imu_ret = BNO055_InitNoReset(&imu, &hi2c1);   /* no 2nd reset */
     if (imu_ret == BNO055_OK) {
         imu_ok = 1;
     } else {

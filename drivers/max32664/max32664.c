@@ -109,6 +109,12 @@ void MAX32664_Reset(MAX32664_Handle_t *hdev)
 
 uint8_t MAX32664_Init(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
 {
+    MAX32664_Reset(hdev);
+    return MAX32664_InitNoReset(hdev, hi2c);
+}
+
+uint8_t MAX32664_InitNoReset(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
+{
     uint8_t status;
 
     /* Store I2C handle */
@@ -118,9 +124,6 @@ uint8_t MAX32664_Init(MAX32664_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
     hdev->bus_unlock  = NULL;
     hdev->last_error  = 0;
     memset(&hdev->latest, 0, sizeof(MAX32664_Data_t));
-
-    /* Hardware reset */
-    MAX32664_Reset(hdev);
 
     /* Verify I2C connectivity */
     if (HAL_I2C_IsDeviceReady(hi2c, MAX32664_I2C_ADDR, 3, 500) != HAL_OK) {

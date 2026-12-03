@@ -29,6 +29,14 @@ I2C address: 0x55 (7-bit)
 
 I2C address: 0x28 (7-bit, PS0=PS1=GND)
 
+**Shared reset:** PC1 drives the RST line of both the MAX32664 and the
+BNO055. Resetting one resets the other, so `main.c` pulses PC1 once, waits
+for the hub's 2 s boot (longer than the BNO055's 650 ms), and then calls
+`MAX32664_InitNoReset()` and `BNO055_InitNoReset()`. Never call
+`BNO055_Init()` or `MAX32664_Init()` (which reset) after the other device is
+configured. If the two RST lines are ever split onto separate pins, update
+the `*_RST_PIN` defines and this note.
+
 **WARNING:** PS0 and PS1 must be connected to GND, otherwise the module defaults to UART mode and I2C will not work.
 
 ## 3. PCM1808 — 24-bit Audio ADC (PCG Heart Sound)

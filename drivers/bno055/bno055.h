@@ -125,6 +125,15 @@ typedef struct {
 uint8_t BNO055_Init(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c);
 
 /**
+ * @brief  Same as BNO055_Init() but without the hardware reset
+ *
+ * Use when RST is shared (PC1 also resets the MAX32664) and the caller
+ * has already pulsed it and waited at least 650 ms. A reset after
+ * another device was configured would silently undo that configuration.
+ */
+uint8_t BNO055_InitNoReset(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c);
+
+/**
  * @brief  Read Euler angles (heading, roll, pitch)
  * @param  hdev  Initialized driver handle
  * @retval BNO055_OK on success

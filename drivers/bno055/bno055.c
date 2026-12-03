@@ -74,6 +74,12 @@ void BNO055_Reset(void)
 
 uint8_t BNO055_Init(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
 {
+    BNO055_Reset();
+    return BNO055_InitNoReset(hdev, hi2c);
+}
+
+uint8_t BNO055_InitNoReset(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
+{
     uint8_t chip_id = 0;
 
     hdev->hi2c        = hi2c;
@@ -83,8 +89,7 @@ uint8_t BNO055_Init(BNO055_Handle_t *hdev, I2C_HandleTypeDef *hi2c)
     memset(&hdev->gyro,  0, sizeof(BNO055_Vector_t));
     memset(&hdev->calib, 0, sizeof(BNO055_Calib_t));
 
-    /* Step 1: Hardware reset */
-    BNO055_Reset();
+    /* Step 1: hardware reset is done by BNO055_Init() or by the caller */
 
     /* Step 2: Read chip ID with retries */
     for (int i = 0; i < 5; i++) {
